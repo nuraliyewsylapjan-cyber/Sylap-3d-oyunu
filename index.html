@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NEON RACER 3D — Ultra Edition</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        body { overflow: hidden; background: #020208; font-family: 'Segoe UI', sans-serif; touch-action: none; }
+        
+        /* HUD - O'yin ma'lumotlari */
+        #hud {
+            position: absolute; top: 20px; left: 20px; right: 20px;
+            display: flex; justify-content: space-between; align-items: center;
+            z-index: 10; pointer-events: none;
+        }
+        .stat-box {
+            background: rgba(10, 15, 35, 0.75);
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(0, 242, 254, 0.4);
+            padding: 10px 18px; border-radius: 14px;
+            color: #fff; box-shadow: 0 0 15px rgba(0, 242, 254, 0.2);
+        }
+        .stat-label { font-size: 11px; color: #00f2fe; text-transform: uppercase; letter-spacing: 1px; }
+        .stat-val { font-size: 22px; font-weight: 800; }
+
+        /* Boshlash va Yutqazish oynalari */
+        .overlay {
+            position: absolute; inset: 0;
+            background: radial-gradient(circle at center, rgba(15, 20, 45, 0.85), rgba(2, 2, 8, 0.96));
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 20; text-align: center; padding: 20px; color: white;
+        }
+        h1 {
+            font-size: 38px; font-weight: 900; letter-spacing: 3px;
+            background: linear-gradient(90deg, #00f2fe, #4facfe, #f093fb);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            margin-bottom: 10px;
+        }
+        p { color: #b0c4de; font-size: 15px; max-width: 320px; margin-bottom: 25px; line-height: 1.5; }
+        
+        .btn {
+            background: linear-gradient(90deg, #00f2fe, #4facfe);
+            color: #020208; border: none; padding: 15px 40px;
+            font-size: 18px; font-weight: 800; border-radius: 30px;
+            cursor: pointer; box-shadow: 0 0 25px rgba(0, 242, 254, 0.6);
+            transition: transform 0.2s;
+        }
+        .btn:active { transform: scale(0.95); }
+
+        /* Sakrash tugmasi */
+        #jumpBtn {
+            position: absolute; bottom: 30px; right: 25px;
+            width: 70px; height: 70px; border-radius: 50%;
+            background: rgba(240, 147, 251, 0.25);
+            border: 2px solid #f093fb; color: white;
+            font-weight: bold; font-size: 13px;
+            z-index: 15; display: none;
+            box-shadow: 0 0 20px rgba(240, 147, 251, 0.4);
+        }
+        #jumpBtn:active { background: rgba(240, 147, 251, 0.6); }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <div class="stat-box">
+            <div class="stat-label">Ochko</div>
+            <div class="stat-val" id="scoreVal">0</div>
+        </div>
+        <div class="stat-box">
+            <div class="stat-label">Tezlik</div>
+            <div class="stat-val"><span id="speedVal">120</span> <small style="font-size:12px">km/h</small></div>
+        </div>
+    </div>
+
+    <div id="startScreen" class="overlay">
+        <h1>NEON RACER 3D</h1>
+        <p>Barmog'ingizni ekranda chapga va o'ngga surib mashinani boshqaring. To'siqlardan sakrash uchun <b>SAKRASH</b> tugmasini bosing!</p>
+        <button class="btn" onclick="startGame()">BOSHLASH 🚀</button>
+    </div>
+
+    <div id="gameOverScreen" class="overlay" style="display: none;">
+        <h1 style="background: linear-gradient(90deg, #ff0844, #ffb199); -webkit-background-clip: text;">AVARIYA!</h1>
+        <p>Sizning natijangiz: <b id="finalScore" style="color:#00f2fe; font-size:22px;">0</b> ochko</p>
+        <button class="btn" onclick="startGame()">QAYTA O'YNASH ↻</button>
+    </div>
+
+    <button id="jumpBtn" onclick="jump()">SAKRASH</button>
+
+    <script src="https://cloudflare.com"></script>
+    <script>
+        let scene, camera, renderer, car, roadLines = [], buildings = [], obstacles = [], coins = [];
+        let wheels = [];
+        let isPlaying = false;
+        let score = 0;
+        let baseSpeed = 0.6;
+        let targetX = 0;
+        let velocityY = 0;
+        let isJumping = false;
+        let audioCtx;
+
+        // Ovoz effekti generatori (internetdan fayl yuklamasdan ishlaydi)
+        function playSound(freq, type, duration) {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x040412);
+            scene.fog = new THREE.FogExp2(0x040412, 0.022);
+
+            camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 150);
+            camera.position.set(0, 3.2, 7.5);
+            camera.lookAt(0, 0.8, -5);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            // Realistik yorug'liklar
+            const ambient = new THREE.AmbientLight(0x405080, 1.2);
+            scene.add(ambient);
+
+            const dirLight = new THREE.DirectionalLight(0x00f2fe, 1.5);
+            dirLight.position.set(5, 15, 10);
+            scene.add(dirLight);
+
+            const backLight = new THREE.PointLight(0xff0077, 2, 20);
+            backLight.position.set(0, 2, 5);
+            scene.add(backLight);
+
+            createEnvironment();
+            createSportCar();
+
+            // Sensorli boshqaruv
+            window.addEventListener('touchmove', (e) => {
+                if (!isPlaying) return;
+                let x = e.touches.clientX;
+                targetX = ((x / window.innerWidth) * 2 - 1) * 4.2;
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (!isPlaying) return;
+                targetX = ((e.clientX / window.innerWidth) * 2 - 1) * 4.2;
+            });
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            animate();
+        }
+
+        function createEnvironment() {
+            // Asfalt yo'l
+            const roadGeo = new THREE.PlaneGeometry(11, 200);
+            const roadMat = new THREE.MeshStandardMaterial({ color: 0x0b0c16, roughness: 0.4, metalness: 0.6 });
+            const road = new THREE.Mesh(roadGeo, roadMat);
+            road.rotation.x = -Math.PI / 2;
+            road.position.z = -70;
+            scene.add(road);
+
+            // Yo'l chetidagi neon chiziqlar
+            const edgeGeo = new THREE.BoxGeometry(0.2, 0.1, 200);
+            const edgeMat = new THREE.MeshBasicMaterial({ color: 0x00f2fe });
+            const leftEdge = new THREE.Mesh(edgeGeo, edgeMat);
+            leftEdge.position.set(-5.4, 0.05, -70);
+            const rightEdge = new THREE.Mesh(edgeGeo, edgeMat);
+            rightEdge.position.set(5.4, 0.05, -70);
+            scene.add(leftEdge, rightEdge);
+
+            // O'rtadagi harakatlanuvchi chiziqlar
+            for (let i = 0; i < 20; i++) {
+                const lineGeo = new THREE.BoxGeometry(0.15, 0.05, 3);
+                const lineMat = new THREE.MeshBasicMaterial({ color: 0x4facfe });
+                const line = new THREE.Mesh(lineGeo, lineMat);
+                line.position.set(0, 0.03, -i * 8);
+                scene.add(line);
+                roadLines.push(line);
+            }
+
+            // Shahar binolari (Atmosfera uchun)
+            for (let i = 0; i < 40; i++) {
+                const h = 5 + Math.random() * 18;
+                const bGeo = new THREE.BoxGeometry(3, h, 3);
+                const bMat = new THREE.MeshStandardMaterial({
+                    color: 0x090d24,
+                    emissive: Math.random() > 0.5 ? 0x051535 : 0x1a0525,
+                    roughness: 0.3
+                });
+                const b = new THREE.Mesh(bGeo, bMat);
+                const side = i % 2 === 0 ? -1 : 1;
+                b.position.set(side * (9 + Math.random() * 6), h / 2 - 0.5, -i * 4);
+                scene.add(b);
+                buildings.push(b);
+            }
+        }
+
+        function createSportCar() {
+            car = new THREE.Group();
+
+            // Mashina kuzovi
+            const bodyGeo = new THREE.BoxGeometry(1.6, 0.5, 3.2);
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.8, roughness: 0.2 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 0.5;
+            car.add(body);
+
+            // Kabina (oynalar)
+            const cabinGeo = new THREE.BoxGeometry(1.2, 0.45, 1.5);
+            const cabinMat = new THREE.MeshStandardMaterial({ color: 0x00f2fe, emissive: 0x003344, roughness: 0.1 });
+            const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+            cabin.position.set(0, 0.9, -0.1);
+            car.add(cabin);
+
+            // Orqa neon fara (Stop chiroq)
+            const tailGeo = new THREE.BoxGeometry(1.4, 0.12, 0.1);
